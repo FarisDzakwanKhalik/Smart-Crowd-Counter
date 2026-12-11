@@ -1,0 +1,1154 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070b12">
+  <link rel="icon" href="data:,">
+  <title>Smart Crowd Counter | Monitoring Center</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body { background: #070b12; }
+    input[type="range"] { accent-color: #34d399; }
+    .panel { border: 1px solid #202a38; background: linear-gradient(145deg, #111925, #0d141e); }
+    .mode-tab[aria-selected="true"] { color: #07110e; background: #34d399; }
+    .media-frame { position: relative; display: grid; place-items: center; min-height: 260px; overflow: hidden; background: #03060a; }
+    .media-frame video { display: block; max-width: 100%; max-height: 68vh; object-fit: contain; }
+    .media-frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #photoCanvas { display: block; max-width: 100%; max-height: 68vh; width: auto; height: auto; touch-action: none; }
+    .media-frame canvas.roi-input, #photoCanvas.roi-input { pointer-events: auto; cursor: crosshair; }
+    .monitor-shell:fullscreen { width: 100vw; height: 100vh; overflow: auto; padding: 1rem; background: #070b12; }
+    .monitor-shell:fullscreen .media-frame { min-height: 48vh; max-height: 65vh; }
+    .monitor-shell:fullscreen .media-frame video { max-height: 62vh; }
+    .monitor-shell:fullscreen #photoCanvas { max-height: 62vh; }
+    .live-pulse { animation: pulse 1.5s cubic-bezier(.4,0,.6,1) infinite; }
+    @keyframes pulse { 50% { opacity: .35; box-shadow: 0 0 0 5px rgb(52 211 153 / 12%); } }
+    #alertLog { scrollbar-color: #334155 #0b111a; }
+  </style>
+</head>
+<body class="min-h-screen text-slate-100 selection:bg-emerald-400/30">
+  <header class="border-b border-slate-800/80 bg-slate-950/80">
+    <div class="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+      <div class="flex items-center gap-3">
+        <div class="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-400/10 text-emerald-300" aria-hidden="true">
+          <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7.5h3l1.5-2h9l1.5 2h3v11H3z"/><circle cx="12" cy="13" r="3.5"/><path d="M7 10h.01"/></svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold tracking-wide sm:text-xl">SMART CROWD <span class="text-emerald-400">COUNTER</span></h1>
+          <p class="text-[11px] uppercase tracking-[.2em] text-slate-500">Control room · People analytics</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="hidden items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs sm:flex">
+          <span id="headerLiveDot" class="h-2 w-2 rounded-full bg-slate-500"></span>
+          <span id="headerLiveText" class="font-semibold tracking-wider text-slate-400">STANDBY</span>
+        </div>
+        <button id="soundToggle" type="button" class="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-emerald-400/50" aria-pressed="true">♫ Suara Aktif</button>
+        <button id="snapshotButton" type="button" class="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-emerald-400/50">Unduh Foto</button>
+        <button id="csvButton" type="button" class="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-emerald-400/50">Ekspor CSV</button>
+        <button id="fullscreenButton" type="button" class="rounded-lg bg-emerald-400 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-300">Mode Monitor ⛶</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+    <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="text-xs font-semibold uppercase tracking-[.22em] text-emerald-400">Pemantauan langsung</p>
+        <h2 class="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">Dashboard Kepadatan</h2>
+      </div>
+      <p class="text-xs text-slate-500">Sesi lokal · <span id="sessionClock" class="font-mono text-slate-400">--:--:--</span></p>
+    </div>
+
+    <section class="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_350px]">
+      <div id="monitorShell" class="monitor-shell min-w-0 space-y-4">
+        <section class="panel overflow-hidden rounded-2xl shadow-2xl shadow-black/20">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3 sm:px-5">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="inline-flex items-center gap-2 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5">
+                <span id="screenLiveDot" class="h-2 w-2 rounded-full bg-slate-500"></span>
+                <span id="screenLiveText" class="font-bold tracking-widest text-slate-400">STANDBY</span>
+              </span>
+              <span id="modelBadge" class="rounded-md border border-cyan-400/20 bg-cyan-400/5 px-2.5 py-1.5 font-semibold text-cyan-300">YOLOv8s</span>
+              <span class="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-slate-300">LATENCY <strong id="latencyValue" class="text-emerald-300">-- ms</strong></span>
+            </div>
+            <div class="flex items-center gap-2 text-[11px] uppercase tracking-wider text-slate-500"><span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span><span id="activeModeLabel">Upload Foto</span></div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 px-3 py-2.5 sm:px-5">
+            <div class="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Kontrol zona pantau">
+              <button id="roiToggle" type="button" class="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-cyan-400/50" aria-pressed="false">Aktifkan ROI: Mati</button>
+              <button id="roiDrawButton" type="button" class="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-cyan-400/50" aria-pressed="false">Gambar Zona</button>
+              <button id="roiResetButton" type="button" class="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-400 transition hover:border-red-400/50 hover:text-red-300">Reset Zona</button>
+            </div>
+            <span id="roiHint" class="text-[11px] text-slate-500">ROI nonaktif · semua area dihitung</span>
+          </div>
+
+          <div class="flex flex-wrap gap-1 border-b border-slate-800 p-2" role="tablist" aria-label="Mode input">
+            <button id="photoTab" class="mode-tab rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-300 transition" type="button" role="tab" aria-selected="true">Upload Foto</button>
+            <button id="videoTab" class="mode-tab rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-400 transition hover:text-white" type="button" role="tab" aria-selected="false">Upload Video</button>
+            <button id="webcamTab" class="mode-tab rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-400 transition hover:text-white" type="button" role="tab" aria-selected="false">Live Webcam</button>
+          </div>
+
+          <div class="p-3 sm:p-5">
+            <div id="photoPanel" role="tabpanel">
+              <label for="imageInput" class="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/55 px-5 text-center transition hover:border-emerald-400/60">
+                <span class="font-semibold text-slate-200">Pilih atau jatuhkan foto untuk dianalisis</span>
+                <span class="mt-1 text-xs text-slate-500">JPG, PNG, WEBP, BMP, TIFF, HEIC, HEIF, AVIF</span>
+                <input id="imageInput" type="file" accept="image/*,.heic,.heif,.avif,.tif,.tiff,.bmp,.webp" class="sr-only">
+              </label>
+              <div class="mt-3 flex flex-wrap items-center gap-2">
+                <span class="mr-1 text-xs text-slate-500">Uji cepat:</span>
+                <button id="demoOne" type="button" class="rounded-lg border border-cyan-400/25 bg-cyan-400/5 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-400/10">Demo 1: Keramaian 1</button>
+                <button id="demoTwo" type="button" class="rounded-lg border border-cyan-400/25 bg-cyan-400/5 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-400/10">Demo 2: Keramaian 2</button>
+              </div>
+              <div id="photoPreview" class="media-frame mt-4 hidden rounded-xl border border-slate-800">
+                <canvas id="photoCanvas" aria-label="Pratinjau hasil deteksi orang pada foto"></canvas>
+              </div>
+            </div>
+
+            <div id="videoPanel" class="hidden" role="tabpanel">
+              <label for="videoInput" class="flex min-h-24 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/55 px-5 text-center transition hover:border-emerald-400/60">
+                <span class="font-semibold text-slate-200">Pilih video untuk dihitung</span>
+                <span class="mt-1 text-xs text-slate-500">Gunakan kontrol video untuk play, pause, dan seek</span>
+                <input id="videoInput" type="file" accept="video/*" class="sr-only">
+              </label>
+              <div id="videoStage" class="media-frame mt-4 hidden rounded-xl border border-slate-800">
+                <video id="videoPlayer" controls playsinline></video>
+                <canvas id="videoOverlay" aria-label="Bounding box hasil deteksi pada video"></canvas>
+              </div>
+            </div>
+
+            <div id="webcamPanel" class="hidden" role="tabpanel">
+              <div id="webcamPlaceholder" class="flex min-h-40 flex-col items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/55 px-5 text-center text-sm text-slate-400">Kamera belum dimulai. Berikan izin kamera ketika diminta oleh browser.</div>
+              <div id="webcamStage" class="media-frame hidden rounded-xl border border-slate-800">
+                <video id="webcamVideo" autoplay playsinline muted></video>
+                <canvas id="webcamOverlay" aria-label="Bounding box hasil deteksi dari webcam"></canvas>
+              </div>
+              <div class="mt-3 flex justify-center gap-3">
+                <button id="startCamera" type="button" class="rounded-lg bg-emerald-400 px-5 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-300">Mulai Kamera</button>
+                <button id="stopCamera" type="button" class="hidden rounded-lg border border-slate-700 px-5 py-2.5 text-sm font-semibold text-slate-300 transition hover:bg-slate-800">Hentikan Kamera</button>
+              </div>
+            </div>
+
+            <div id="errorBox" class="mt-4 hidden rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200" role="alert">
+              <span class="font-semibold">Gagal memproses: </span><span id="errorMessage"></span>
+            </div>
+            <p id="status" class="mt-3 min-h-5 text-xs text-slate-400" role="status" aria-live="polite"></p>
+          </div>
+        </section>
+
+        <section class="panel rounded-2xl p-4 sm:p-5" aria-labelledby="trendTitle">
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 id="trendTitle" class="text-sm font-bold tracking-wide text-slate-100">Tren Kepadatan Real-Time</h3>
+              <p class="mt-1 text-[11px] text-slate-500">40 pembacaan terakhir · jumlah orang per deteksi</p>
+            </div>
+            <span class="rounded-md border border-red-400/20 bg-red-400/5 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-red-300">Batas: <span id="chartThresholdLabel">10</span></span>
+          </div>
+          <div class="relative h-52 sm:h-60"><canvas id="densityChart" aria-label="Grafik tren jumlah orang dengan garis batas maksimal" role="img"></canvas></div>
+        </section>
+        <div id="monitorHud" class="pointer-events-none fixed inset-x-0 top-4 z-50 mx-auto hidden max-w-5xl px-4">
+          <div class="pointer-events-auto flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/75 px-4 py-3 shadow-2xl backdrop-blur-md">
+            <div class="flex flex-wrap gap-5">
+              <div><p class="text-[9px] uppercase tracking-widest text-slate-400">Orang</p><p id="hudCount" class="text-lg font-bold">0</p></div>
+              <div><p class="text-[9px] uppercase tracking-widest text-slate-400">Puncak</p><p id="hudPeak" class="text-lg font-bold">0</p></div>
+              <div><p class="text-[9px] uppercase tracking-widest text-slate-400">Status</p><p id="hudDensity" class="text-sm font-bold text-emerald-300">Normal</p></div>
+              <div><p class="text-[9px] uppercase tracking-widest text-slate-400">Latency</p><p id="hudLatency" class="font-mono text-sm">-- ms</p></div>
+            </div>
+            <button id="exitFullscreen" type="button" class="rounded-lg border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20">Keluar fullscreen</button>
+          </div>
+        </div>
+      </div>
+
+      <aside class="space-y-4">
+        <section class="panel rounded-2xl p-4 sm:p-5" aria-labelledby="controlTitle">
+          <div class="flex items-center justify-between">
+            <h3 id="controlTitle" class="text-sm font-bold">Kontrol Deteksi</h3>
+            <span class="rounded-md bg-slate-800 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">YOLOv8s</span>
+          </div>
+          <div class="mt-4 flex items-center justify-between">
+            <label for="confidenceSlider" class="text-xs text-slate-300">Confidence threshold</label>
+            <span id="confidenceValue" class="font-mono text-xs text-emerald-300">0.35</span>
+          </div>
+          <input id="confidenceSlider" class="mt-2 w-full cursor-pointer" type="range" min="0.10" max="0.90" step="0.05" value="0.35" aria-label="Confidence threshold">
+          <div class="flex justify-between text-[10px] text-slate-600"><span>0.10</span><span>0.90</span></div>
+          <label for="imageSize" class="mt-4 block text-xs text-slate-300">Resolusi inferensi</label>
+          <select id="imageSize" class="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-100 focus:border-emerald-400 focus:outline-none">
+            <option value="640">640 · Cepat</option>
+            <option value="1280" selected>1280 · Detail / keramaian</option>
+          </select>
+          <label for="maxPeople" class="mt-4 block text-xs text-slate-300">Batas Maksimal Orang</label>
+          <input id="maxPeople" type="number" min="1" max="10000" value="10" class="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 focus:border-emerald-400 focus:outline-none">
+        </section>
+
+        <section class="grid grid-cols-2 gap-3">
+          <div class="rounded-xl border border-emerald-400/20 bg-emerald-400/[.06] p-4">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">Orang terdeteksi</p>
+            <p id="currentCount" class="mt-2 text-4xl font-bold tabular-nums">0</p>
+            <p class="mt-1 text-[10px] text-slate-500">di dalam pantauan</p>
+          </div>
+          <div class="rounded-xl border border-cyan-400/20 bg-cyan-400/[.05] p-4">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-cyan-300">Puncak keramaian</p>
+            <div class="mt-2 flex items-center justify-between gap-1">
+              <p id="peakCount" class="text-3xl font-bold tabular-nums">0</p>
+              <button id="resetPeak" type="button" class="rounded-md border border-cyan-300/20 px-2 py-1.5 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-300/10">Reset</button>
+            </div>
+            <p class="mt-1 text-[10px] text-slate-500">sesi ini</p>
+          </div>
+        </section>
+
+        <section class="panel rounded-xl p-4">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Status kepadatan</p>
+              <p id="densityDetail" class="mt-1 text-[10px] text-slate-500">Batas: 10 orang</p>
+            </div>
+            <span id="densityBadge" class="inline-flex rounded-full bg-emerald-400/10 px-3 py-1.5 text-xs font-bold text-emerald-300">Normal / Aman</span>
+          </div>
+        </section>
+
+        <section class="panel overflow-hidden rounded-xl" aria-labelledby="alertTitle">
+          <div class="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+            <div class="flex items-center gap-2">
+              <h3 id="alertTitle" class="text-xs font-bold uppercase tracking-wider">Riwayat Peringatan</h3>
+              <span id="alertCount" class="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">0</span>
+            </div>
+            <button id="clearLog" type="button" class="text-[10px] font-semibold text-slate-500 transition hover:text-red-300">Bersihkan Log</button>
+          </div>
+          <div id="alertLog" class="max-h-52 min-h-24 space-y-2 overflow-y-auto p-3" role="log" aria-live="polite">
+            <p id="emptyLog" class="py-6 text-center text-[11px] text-slate-600">Belum ada peringatan.</p>
+          </div>
+        </section>
+        <p class="px-1 text-[10px] leading-5 text-slate-600">ROI memfilter jumlah yang dihitung. Orang di luar zona tetap terlihat dengan kotak redup.</p>
+      </aside>
+    </section>
+  </main>
+
+  <script>
+    "use strict";
+
+    const tabs = {
+      photo: document.getElementById("photoTab"),
+      video: document.getElementById("videoTab"),
+      webcam: document.getElementById("webcamTab")
+    };
+    const panels = {
+      photo: document.getElementById("photoPanel"),
+      video: document.getElementById("videoPanel"),
+      webcam: document.getElementById("webcamPanel")
+    };
+    const modeNames = { photo: "Upload Foto", video: "Upload Video", webcam: "Live Webcam" };
+    const imageInput = document.getElementById("imageInput");
+    const videoInput = document.getElementById("videoInput");
+    const videoPlayer = document.getElementById("videoPlayer");
+    const webcamVideo = document.getElementById("webcamVideo");
+    const videoStage = document.getElementById("videoStage");
+    const webcamStage = document.getElementById("webcamStage");
+    const webcamPlaceholder = document.getElementById("webcamPlaceholder");
+    const videoOverlay = document.getElementById("videoOverlay");
+    const webcamOverlay = document.getElementById("webcamOverlay");
+    const photoCanvas = document.getElementById("photoCanvas");
+    const photoPreview = document.getElementById("photoPreview");
+    const confidenceSlider = document.getElementById("confidenceSlider");
+    const imageSize = document.getElementById("imageSize");
+    const maxPeopleInput = document.getElementById("maxPeople");
+    const status = document.getElementById("status");
+    const errorBox = document.getElementById("errorBox");
+    const errorMessage = document.getElementById("errorMessage");
+    const startCameraButton = document.getElementById("startCamera");
+    const stopCameraButton = document.getElementById("stopCamera");
+    const roiToggle = document.getElementById("roiToggle");
+    const roiDrawButton = document.getElementById("roiDrawButton");
+    const roiResetButton = document.getElementById("roiResetButton");
+    const monitorShell = document.getElementById("monitorShell");
+
+    let activeMode = "photo";
+    let selectedPhoto = null;
+    let lastPhotoResult = null;
+    let photoBaseImage = null;
+    let photoRequestId = 0;
+    let cameraStream = null;
+    let videoObjectUrl = null;
+    let videoLoopId = null;
+    let webcamLoopId = null;
+    let sourceGeneration = 0;
+    let stoppingMediaSources = false;
+    let isProcessingFrame = false;
+    let pendingFrame = null;
+    let frameAbortController = null;
+    let currentPeople = 0;
+    let peakPeople = 0;
+    let currentDetections = [];
+    let sourceWidth = 0;
+    let sourceHeight = 0;
+    let latencyMs = null;
+    let roi = null;
+    let roiEnabled = false;
+    let drawingRoi = false;
+    let roiDragStart = null;
+    let roiDraft = null;
+    let lastCrowded = false;
+    let lastAlertAt = 0;
+    let lastBeepAt = 0;
+    let soundEnabled = true;
+    let audioContext = null;
+    const alertEntries = [];
+    const sessionReadings = [];
+    const chartLabels = [];
+    const chartValues = [];
+
+    function clockText(date = new Date()) {
+      return date.toLocaleTimeString("en-GB", { hour12: false });
+    }
+
+    function updateClock() {
+      document.getElementById("sessionClock").textContent = clockText();
+    }
+    updateClock();
+    window.setInterval(updateClock, 1000);
+
+    const thresholdPlugin = {
+      id: "crowdThreshold",
+      afterDatasetsDraw(chart) {
+        const limit = Number(maxPeopleInput.value);
+        if (!Number.isFinite(limit) || limit < 1 || !chart.chartArea) return;
+        const y = chart.scales.y.getPixelForValue(limit);
+        if (y < chart.chartArea.top || y > chart.chartArea.bottom) return;
+        const context = chart.ctx;
+        context.save();
+        context.strokeStyle = "#fb7185";
+        context.lineWidth = 1.5;
+        context.setLineDash([6, 5]);
+        context.beginPath();
+        context.moveTo(chart.chartArea.left, y);
+        context.lineTo(chart.chartArea.right, y);
+        context.stroke();
+        context.restore();
+      }
+    };
+    const densityChart = new Chart(document.getElementById("densityChart"), {
+      type: "line",
+      data: {
+        labels: chartLabels,
+        datasets: [{
+          label: "Orang terdeteksi",
+          data: chartValues,
+          borderColor: "#34d399",
+          backgroundColor: "rgba(52, 211, 153, .10)",
+          fill: true,
+          tension: .32,
+          pointRadius: 2,
+          pointHoverRadius: 4,
+          borderWidth: 2
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: { backgroundColor: "#0b111a", borderColor: "#334155", borderWidth: 1, titleColor: "#cbd5e1", bodyColor: "#34d399" }
+        },
+        scales: {
+          x: { grid: { color: "rgba(148, 163, 184, .07)" }, ticks: { color: "#64748b", maxTicksLimit: 8, maxRotation: 0, font: { size: 10 } } },
+          y: { beginAtZero: true, suggestedMax: 10, ticks: { precision: 0, color: "#64748b", font: { size: 10 } }, grid: { color: "rgba(148, 163, 184, .08)" } }
+        }
+      },
+      plugins: [thresholdPlugin]
+    });
+
+    function clearError() {
+      errorMessage.textContent = "";
+      errorBox.classList.add("hidden");
+    }
+
+    function showError(message) {
+      errorMessage.textContent = message;
+      errorBox.classList.remove("hidden");
+      status.textContent = "";
+    }
+
+    function setLive(isLive) {
+      const dotClass = isLive ? "h-2 w-2 rounded-full bg-red-400 live-pulse" : "h-2 w-2 rounded-full bg-slate-500";
+      ["headerLiveDot", "screenLiveDot"].forEach(id => {
+        const dot = document.getElementById(id);
+        dot.className = dotClass;
+      });
+      ["headerLiveText", "screenLiveText"].forEach(id => {
+        const label = document.getElementById(id);
+        label.textContent = isLive ? "LIVE" : "STANDBY";
+        label.className = isLive ? "font-bold tracking-widest text-red-300" : "font-bold tracking-widest text-slate-400";
+      });
+    }
+
+    function currentLimit() {
+      const value = Number(maxPeopleInput.value);
+      return Number.isFinite(value) && value >= 1 ? value : null;
+    }
+
+    function pointInsideRoi(x, y, box) {
+      return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
+    }
+
+    function detectionIsInside(detection, width, height, normalizedRoi = roi) {
+      if (!normalizedRoi) return true;
+      const [x1, y1, x2, y2] = detection.bbox;
+      const box = {
+        x: normalizedRoi.x * width,
+        y: normalizedRoi.y * height,
+        width: normalizedRoi.width * width,
+        height: normalizedRoi.height * height
+      };
+      return pointInsideRoi((x1 + x2) / 2, y2, box) ||
+        pointInsideRoi((x1 + x2) / 2, (y1 + y2) / 2, box);
+    }
+
+    function filteredCount(detections = currentDetections, width = sourceWidth, height = sourceHeight) {
+      if (!width || !height) return 0;
+      return detections.reduce((count, detection) => (
+        count + (roiEnabled && roi && !detectionIsInside(detection, width, height) ? 0 : 1)
+      ), 0);
+    }
+
+    function drawRoi(context, width, height, normalizedRoi) {
+      const x = normalizedRoi.x * width;
+      const y = normalizedRoi.y * height;
+      const w = normalizedRoi.width * width;
+      const h = normalizedRoi.height * height;
+      context.save();
+      context.fillStyle = "rgba(2, 6, 12, .38)";
+      context.fillRect(0, 0, width, y);
+      context.fillRect(0, y + h, width, Math.max(0, height - y - h));
+      context.fillRect(0, y, x, h);
+      context.fillRect(x + w, y, Math.max(0, width - x - w), h);
+      context.strokeStyle = "#22d3ee";
+      context.lineWidth = Math.max(2, Math.min(width, height) / 350);
+      context.setLineDash([10, 7]);
+      context.strokeRect(x, y, w, h);
+      context.setLineDash([]);
+      const fontSize = Math.max(13, Math.min(width, height) / 42);
+      context.font = `700 ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+      const label = "ZONA PANTAU";
+      const labelWidth = context.measureText(label).width + 16;
+      context.fillStyle = "#22d3ee";
+      context.fillRect(x, Math.max(0, y - fontSize - 12), labelWidth, fontSize + 10);
+      context.fillStyle = "#082f49";
+      context.textBaseline = "middle";
+      context.fillText(label, x + 8, Math.max(0, y - fontSize / 2 - 7));
+      context.restore();
+    }
+
+    function paintBoxes(context, width, height, detections) {
+      const scale = Math.max(1, Math.min(width, height) / 600);
+      context.lineWidth = 2.5 * scale;
+      context.font = `600 ${Math.max(13, 14 * scale)}px ui-sans-serif, system-ui, sans-serif`;
+      context.textBaseline = "bottom";
+      detections.forEach(detection => {
+        const [x1, y1, x2, y2] = detection.bbox;
+        const inside = !roiEnabled || !roi || detectionIsInside(detection, width, height);
+        const color = inside ? "#34d399" : "rgba(203, 213, 225, .55)";
+        const label = `Person ${(detection.confidence * 100).toFixed(1)}%`;
+        const labelHeight = Math.max(23, 22 * scale);
+        const labelY = Math.max(labelHeight, y1);
+        const textWidth = context.measureText(label).width;
+        context.save();
+        context.globalAlpha = inside ? 1 : .58;
+        context.strokeStyle = color;
+        context.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        context.fillStyle = color;
+        context.fillRect(x1, labelY - labelHeight, textWidth + 12, labelHeight);
+        context.fillStyle = inside ? "#022c22" : "#0f172a";
+        context.fillText(label, x1 + 6, labelY - 4 * scale);
+        context.restore();
+      });
+    }
+
+    function drawScene(canvas, width, height, detections) {
+      if (!width || !height) return;
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      const context = canvas.getContext("2d");
+      context.clearRect(0, 0, width, height);
+      const activeRoi = roiDraft || roi;
+      if (roiEnabled && activeRoi) drawRoi(context, width, height, activeRoi);
+      paintBoxes(context, width, height, detections);
+      if (activeRoi) {
+        context.save();
+        context.globalAlpha = roiEnabled ? 1 : .65;
+        context.strokeStyle = "#22d3ee";
+        context.lineWidth = Math.max(2, Math.min(width, height) / 350);
+        context.setLineDash([10, 7]);
+        context.strokeRect(activeRoi.x * width, activeRoi.y * height, activeRoi.width * width, activeRoi.height * height);
+        context.restore();
+      }
+    }
+
+    function redrawCurrent() {
+      if (activeMode === "photo" && photoBaseImage && photoPreview.classList.contains("hidden") === false) {
+        photoCanvas.width = photoBaseImage.naturalWidth;
+        photoCanvas.height = photoBaseImage.naturalHeight;
+        photoCanvas.getContext("2d").drawImage(photoBaseImage, 0, 0);
+        drawScene(photoCanvas, photoCanvas.width, photoCanvas.height, currentDetections);
+      } else if (activeMode === "video" && videoOverlay.width && videoOverlay.height) {
+        drawScene(videoOverlay, videoOverlay.width, videoOverlay.height, currentDetections);
+      } else if (activeMode === "webcam" && webcamOverlay.width && webcamOverlay.height) {
+        drawScene(webcamOverlay, webcamOverlay.width, webcamOverlay.height, currentDetections);
+      }
+    }
+
+    function syncRoiControls() {
+      roiToggle.textContent = `Aktifkan ROI: ${roiEnabled ? "Aktif" : "Mati"}`;
+      roiToggle.setAttribute("aria-pressed", String(roiEnabled));
+      roiToggle.className = roiEnabled
+        ? "rounded-lg border border-cyan-300/50 bg-cyan-400/10 px-3 py-2 text-xs font-semibold text-cyan-200"
+        : "rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-cyan-400/50";
+      roiDrawButton.textContent = drawingRoi ? "Klik & Seret di Layar…" : "Gambar Zona";
+      roiDrawButton.setAttribute("aria-pressed", String(drawingRoi));
+      roiDrawButton.className = drawingRoi
+        ? "rounded-lg border border-amber-300/50 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-amber-200"
+        : "rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-cyan-400/50";
+      document.getElementById("roiHint").textContent = drawingRoi
+        ? "Klik dan seret pada layar untuk menentukan zona"
+        : roi ? `Zona tersimpan · ROI ${roiEnabled ? "aktif" : "nonaktif"}`
+          : `ROI ${roiEnabled ? "aktif" : "nonaktif"} · ${roiEnabled ? "gambar zona pantau" : "semua area dihitung"}`;
+      [photoCanvas, videoOverlay, webcamOverlay].forEach(canvas => canvas.classList.toggle("roi-input", drawingRoi));
+      redrawCurrent();
+    }
+
+    function normalizedPoint(event, canvas) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
+      };
+    }
+
+    function makeNormalizedRoi(start, end) {
+      return {
+        x: Math.min(start.x, end.x),
+        y: Math.min(start.y, end.y),
+        width: Math.abs(end.x - start.x),
+        height: Math.abs(end.y - start.y)
+      };
+    }
+
+    [photoCanvas, videoOverlay, webcamOverlay].forEach(canvas => {
+      canvas.addEventListener("pointerdown", event => {
+        if (!drawingRoi) return;
+        event.preventDefault();
+        canvas.setPointerCapture(event.pointerId);
+        roiDragStart = normalizedPoint(event, canvas);
+        roiDraft = makeNormalizedRoi(roiDragStart, roiDragStart);
+      });
+      canvas.addEventListener("pointermove", event => {
+        if (!drawingRoi || !roiDragStart) return;
+        roiDraft = makeNormalizedRoi(roiDragStart, normalizedPoint(event, canvas));
+        redrawCurrent();
+      });
+      canvas.addEventListener("pointerup", event => {
+        if (!drawingRoi || !roiDragStart) return;
+        const finished = makeNormalizedRoi(roiDragStart, normalizedPoint(event, canvas));
+        roiDragStart = null;
+        roiDraft = null;
+        if (finished.width >= .01 && finished.height >= .01) {
+          roi = finished;
+          drawingRoi = false;
+          if (currentDetections.length) refreshCurrentCount();
+          syncRoiControls();
+        } else {
+          redrawCurrent();
+        }
+      });
+      canvas.addEventListener("pointercancel", () => {
+        roiDragStart = null;
+        roiDraft = null;
+        redrawCurrent();
+      });
+    });
+
+    function addAlert(count, limit, mode, time) {
+      const entry = { count, limit, mode, time };
+      alertEntries.unshift(entry);
+      const log = document.getElementById("alertLog");
+      document.getElementById("emptyLog")?.remove();
+      const row = document.createElement("div");
+      row.className = "rounded-lg border border-red-400/15 bg-red-400/[.04] px-3 py-2";
+      row.textContent = `[${clockText(time)}] Area Padat: ${count} / ${limit} orang (${modeNames[mode]})`;
+      log.prepend(row);
+      document.getElementById("alertCount").textContent = String(alertEntries.length);
+      lastAlertAt = time.getTime();
+    }
+
+    function playAlertTone(now) {
+      if (!soundEnabled || now - lastBeepAt < 5000) return;
+      lastBeepAt = now;
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+        if (!audioContext) audioContext = new AudioContextClass();
+        if (audioContext.state === "suspended") audioContext.resume();
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        oscillator.type = "sine";
+        oscillator.frequency.setValueAtTime(740, audioContext.currentTime);
+        oscillator.frequency.setValueAtTime(590, audioContext.currentTime + .12);
+        gain.gain.setValueAtTime(.0001, audioContext.currentTime);
+        gain.gain.exponentialRampToValueAtTime(.13, audioContext.currentTime + .025);
+        gain.gain.exponentialRampToValueAtTime(.0001, audioContext.currentTime + .34);
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+        oscillator.start();
+        oscillator.stop(audioContext.currentTime + .35);
+      } catch (error) {
+        console.warn("Audio alert tidak dapat diputar:", error);
+      }
+    }
+
+    function updateDensity(allowAlert = true) {
+      const limit = currentLimit();
+      const badge = document.getElementById("densityBadge");
+      const detail = document.getElementById("densityDetail");
+      detail.textContent = `Batas: ${limit ?? "-"} orang${roiEnabled && roi ? " · ROI aktif" : ""}`;
+      document.getElementById("chartThresholdLabel").textContent = limit ?? "-";
+      densityChart.options.scales.y.suggestedMax = Math.max(10, limit || 10, ...chartValues);
+      densityChart.update("none");
+      const crowded = limit !== null && currentPeople > limit;
+      if (limit === null) {
+        badge.textContent = "Masukkan batas yang valid";
+        badge.className = "inline-flex rounded-full bg-amber-400/10 px-3 py-1.5 text-xs font-bold text-amber-300";
+      } else if (crowded) {
+        badge.textContent = "Area Padat";
+        badge.className = "inline-flex rounded-full bg-red-500/15 px-3 py-1.5 text-xs font-bold text-red-300";
+      } else {
+        badge.textContent = "Normal / Aman";
+        badge.className = "inline-flex rounded-full bg-emerald-400/10 px-3 py-1.5 text-xs font-bold text-emerald-300";
+      }
+      const hudDensity = document.getElementById("hudDensity");
+      hudDensity.textContent = crowded ? "AREA PADAT" : "NORMAL";
+      hudDensity.className = crowded ? "text-sm font-bold text-red-300" : "text-sm font-bold text-emerald-300";
+      if (allowAlert && crowded && !lastCrowded) {
+        const now = Date.now();
+        addAlert(currentPeople, limit, activeMode, new Date(now));
+        playAlertTone(now);
+      } else if (allowAlert && crowded && Date.now() - lastAlertAt >= 4000) {
+        addAlert(currentPeople, limit, activeMode, new Date());
+      }
+      lastCrowded = crowded;
+      document.getElementById("hudCount").textContent = String(currentPeople);
+      document.getElementById("hudPeak").textContent = String(peakPeople);
+    }
+
+    function addReading(count, mode, latency) {
+      const now = new Date();
+      const limit = currentLimit();
+      const isCrowded = limit !== null && count > limit;
+      const reading = {
+        time: now,
+        mode: modeNames[mode],
+        count,
+        limit: limit ?? "",
+        status: isCrowded ? "Area Padat" : "Normal",
+        roi: roiEnabled && Boolean(roi),
+        latency: Number.isFinite(latency) ? latency.toFixed(1) : ""
+      };
+      sessionReadings.push(reading);
+      chartLabels.push(clockText(now));
+      chartValues.push(count);
+      if (chartLabels.length > 40) {
+        chartLabels.shift();
+        chartValues.shift();
+      }
+      densityChart.options.scales.y.suggestedMax = Math.max(10, limit || 10, ...chartValues);
+      densityChart.update("none");
+    }
+
+    function refreshCurrentCount() {
+      currentPeople = filteredCount();
+      document.getElementById("currentCount").textContent = String(currentPeople);
+      if (currentPeople > peakPeople) {
+        peakPeople = currentPeople;
+        document.getElementById("peakCount").textContent = String(peakPeople);
+      }
+      updateDensity();
+      redrawCurrent();
+    }
+
+    function presentResult(result, width, height, mode, record = true) {
+      currentDetections = result.detections;
+      sourceWidth = width;
+      sourceHeight = height;
+      latencyMs = result.inference_ms;
+      document.getElementById("latencyValue").textContent = `${result.inference_ms.toFixed(1)} ms`;
+      document.getElementById("hudLatency").textContent = `${result.inference_ms.toFixed(1)} ms`;
+      document.getElementById("modelBadge").textContent = result.model_name;
+      currentPeople = filteredCount();
+      document.getElementById("currentCount").textContent = String(currentPeople);
+      if (currentPeople > peakPeople) {
+        peakPeople = currentPeople;
+        document.getElementById("peakCount").textContent = String(peakPeople);
+      }
+      if (record) addReading(currentPeople, mode, latencyMs);
+      updateDensity();
+      redrawCurrent();
+    }
+
+    function handleRoiChange() {
+      refreshCurrentCount();
+      syncRoiControls();
+    }
+    roiToggle.addEventListener("click", () => {
+      roiEnabled = !roiEnabled;
+      handleRoiChange();
+    });
+    roiDrawButton.addEventListener("click", () => {
+      drawingRoi = !drawingRoi;
+      roiDragStart = null;
+      roiDraft = null;
+      syncRoiControls();
+    });
+    roiResetButton.addEventListener("click", () => {
+      roi = null;
+      roiDraft = null;
+      drawingRoi = false;
+      roiEnabled = false;
+      handleRoiChange();
+    });
+
+    async function renderPhotoResult(result, shouldRender = () => true) {
+      const image = new Image();
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error("Pratinjau gambar dari server tidak valid."));
+        image.src = result.image_base64;
+      });
+      if (!shouldRender()) return false;
+      photoBaseImage = image;
+      photoCanvas.width = image.naturalWidth;
+      photoCanvas.height = image.naturalHeight;
+      photoPreview.classList.remove("hidden");
+      return true;
+    }
+
+    async function requestPrediction(file, filename, returnImage, signal) {
+      const formData = new FormData();
+      formData.append("file", file, filename);
+      formData.append("conf", confidenceSlider.value);
+      formData.append("imgsz", imageSize.value);
+      formData.append("return_image", String(returnImage));
+      const response = await fetch("/predict", { method: "POST", body: formData, signal });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = typeof result.detail === "string" ? result.detail : `Permintaan gagal (${response.status})`;
+        throw new Error(detail);
+      }
+      if (!Array.isArray(result.detections) || !Number.isInteger(result.total_people) ||
+          !Number.isFinite(result.inference_ms) || typeof result.model_name !== "string") {
+        throw new Error("Respons deteksi dari server tidak valid.");
+      }
+      if (returnImage && !result.image_base64) throw new Error("Server tidak mengirim pratinjau gambar.");
+      return result;
+    }
+
+    async function detectPhoto() {
+      if (!selectedPhoto || activeMode !== "photo") return;
+      const requestId = ++photoRequestId;
+      clearError();
+      status.textContent = "Memproses gambar...";
+      try {
+        const result = await requestPrediction(selectedPhoto, selectedPhoto.name || "photo", true);
+        const rendered = await renderPhotoResult(result, () => requestId === photoRequestId && activeMode === "photo");
+        if (requestId === photoRequestId && rendered) {
+          lastPhotoResult = result;
+          presentResult(result, photoCanvas.width, photoCanvas.height, "photo");
+          setLive(false);
+          status.textContent = "Deteksi foto selesai.";
+        }
+      } catch (error) {
+        if (requestId === photoRequestId && activeMode === "photo") showError(error.message);
+      }
+    }
+
+    function stopMediaSources() {
+      sourceGeneration++;
+      pendingFrame = null;
+      stoppingMediaSources = true;
+      if (frameAbortController) frameAbortController.abort();
+      if (videoLoopId !== null) cancelAnimationFrame(videoLoopId);
+      if (webcamLoopId !== null) cancelAnimationFrame(webcamLoopId);
+      videoLoopId = null;
+      webcamLoopId = null;
+      videoPlayer.pause();
+      videoPlayer.removeAttribute("src");
+      videoPlayer.load();
+      videoStage.classList.add("hidden");
+      videoOverlay.getContext("2d").clearRect(0, 0, videoOverlay.width, videoOverlay.height);
+      if (videoObjectUrl) {
+        URL.revokeObjectURL(videoObjectUrl);
+        videoObjectUrl = null;
+      }
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(track => track.stop());
+        cameraStream = null;
+      }
+      webcamVideo.srcObject = null;
+      webcamStage.classList.add("hidden");
+      webcamPlaceholder.classList.remove("hidden");
+      startCameraButton.classList.remove("hidden");
+      stopCameraButton.classList.add("hidden");
+      webcamOverlay.getContext("2d").clearRect(0, 0, webcamOverlay.width, webcamOverlay.height);
+      stoppingMediaSources = false;
+      setLive(false);
+    }
+
+    function switchMode(mode) {
+      if (mode === activeMode) return;
+      activeMode = mode;
+      stopMediaSources();
+      Object.keys(panels).forEach(key => panels[key].classList.toggle("hidden", key !== mode));
+      Object.keys(tabs).forEach(key => {
+        const active = key === mode;
+        tabs[key].className = `mode-tab rounded-lg px-4 py-2.5 text-sm font-semibold transition ${active ? "bg-emerald-400 text-slate-950" : "text-slate-400 hover:text-white"}`;
+        tabs[key].setAttribute("aria-selected", String(active));
+      });
+      document.getElementById("activeModeLabel").textContent = modeNames[mode];
+      clearError();
+      currentDetections = [];
+      sourceWidth = 0;
+      sourceHeight = 0;
+      currentPeople = 0;
+      document.getElementById("currentCount").textContent = "0";
+      lastCrowded = false;
+      updateDensity(false);
+      status.textContent = "";
+      if (mode === "photo" && lastPhotoResult && photoBaseImage) {
+        presentResult(lastPhotoResult, photoBaseImage.naturalWidth, photoBaseImage.naturalHeight, "photo", false);
+        status.textContent = "Hasil deteksi foto terakhir.";
+      }
+      syncRoiControls();
+    }
+
+    Object.entries(tabs).forEach(([mode, tab]) => tab.addEventListener("click", () => switchMode(mode)));
+
+    async function loadDemo(filename, label) {
+      clearError();
+      status.textContent = `Memuat ${label}...`;
+      try {
+        const response = await fetch(`/samples/${filename}`);
+        if (!response.ok) throw new Error(`Sampel tidak dapat dimuat (${response.status}).`);
+        const blob = await response.blob();
+        if (!blob.type.startsWith("image/") || !blob.size) throw new Error("File sampel tidak berisi gambar yang valid.");
+        selectedPhoto = new File([blob], filename, { type: blob.type });
+        lastPhotoResult = null;
+        photoBaseImage = null;
+        photoRequestId++;
+        photoPreview.classList.add("hidden");
+        await detectPhoto();
+      } catch (error) {
+        showError(error.message);
+      }
+    }
+    document.getElementById("demoOne").addEventListener("click", () => loadDemo("demo_crowd_1.jpg", "Demo 1"));
+    document.getElementById("demoTwo").addEventListener("click", () => loadDemo("demo_crowd_2.jpg", "Demo 2"));
+
+    function selectPhoto(file) {
+      if (!file) return;
+      selectedPhoto = file;
+      lastPhotoResult = null;
+      photoBaseImage = null;
+      photoRequestId++;
+      photoPreview.classList.add("hidden");
+      currentDetections = [];
+      currentPeople = 0;
+      document.getElementById("currentCount").textContent = "0";
+      detectPhoto();
+    }
+    imageInput.addEventListener("change", event => selectPhoto(event.target.files[0]));
+    const photoDropZone = imageInput.closest("label");
+    photoDropZone.addEventListener("dragover", event => event.preventDefault());
+    photoDropZone.addEventListener("drop", event => {
+      event.preventDefault();
+      selectPhoto(event.dataTransfer.files[0]);
+    });
+
+    confidenceSlider.addEventListener("input", () => {
+      document.getElementById("confidenceValue").textContent = Number(confidenceSlider.value).toFixed(2);
+      if (activeMode === "photo" && selectedPhoto) detectPhoto();
+      if (activeMode === "video" && videoPlayer.readyState >= 2 && videoPlayer.paused) {
+        processFrame(videoPlayer, videoOverlay, "video", sourceGeneration);
+      }
+      if (activeMode === "webcam" && webcamVideo.readyState >= 2) {
+        processFrame(webcamVideo, webcamOverlay, "webcam", sourceGeneration);
+      }
+    });
+    imageSize.addEventListener("change", () => {
+      if (activeMode === "photo" && selectedPhoto) detectPhoto();
+      if (activeMode === "video" && videoPlayer.readyState >= 2 && videoPlayer.paused) {
+        processFrame(videoPlayer, videoOverlay, "video", sourceGeneration);
+      }
+      if (activeMode === "webcam" && webcamVideo.readyState >= 2) {
+        processFrame(webcamVideo, webcamOverlay, "webcam", sourceGeneration);
+      }
+    });
+    maxPeopleInput.addEventListener("input", () => updateDensity());
+    document.getElementById("resetPeak").addEventListener("click", () => {
+      peakPeople = 0;
+      document.getElementById("peakCount").textContent = "0";
+      document.getElementById("hudPeak").textContent = "0";
+    });
+    document.getElementById("clearLog").addEventListener("click", () => {
+      alertEntries.length = 0;
+      document.getElementById("alertLog").replaceChildren();
+      const empty = document.createElement("p");
+      empty.id = "emptyLog";
+      empty.className = "py-6 text-center text-[11px] text-slate-600";
+      empty.textContent = "Belum ada peringatan.";
+      document.getElementById("alertLog").append(empty);
+      document.getElementById("alertCount").textContent = "0";
+    });
+
+    async function processFrame(video, overlay, mode, token) {
+      if (token !== sourceGeneration || activeMode !== mode || video.readyState < 2 || video.seeking || !video.videoWidth) return;
+      if (isProcessingFrame) {
+        pendingFrame = { video, overlay, mode, token };
+        return;
+      }
+      isProcessingFrame = true;
+      const controller = new AbortController();
+      frameAbortController = controller;
+      try {
+        const frame = document.createElement("canvas");
+        frame.width = video.videoWidth;
+        frame.height = video.videoHeight;
+        frame.getContext("2d").drawImage(video, 0, 0, frame.width, frame.height);
+        const blob = await new Promise(resolve => frame.toBlob(resolve, "image/jpeg", .88));
+        if (!blob) throw new Error("Frame video tidak dapat dibaca.");
+        const result = await requestPrediction(blob, `${mode}-frame.jpg`, false, controller.signal);
+        if (token === sourceGeneration && activeMode === mode) {
+          clearError();
+          presentResult(result, frame.width, frame.height, mode);
+          drawScene(overlay, frame.width, frame.height, result.detections);
+          setLive(true);
+          status.textContent = mode === "video" ? "Deteksi frame video aktif." : "Deteksi webcam aktif.";
+        }
+      } catch (error) {
+        if (error.name !== "AbortError" && token === sourceGeneration && activeMode === mode) showError(error.message);
+      } finally {
+        if (frameAbortController === controller) frameAbortController = null;
+        isProcessingFrame = false;
+        const nextFrame = pendingFrame;
+        pendingFrame = null;
+        if (nextFrame && nextFrame.token === sourceGeneration) {
+          processFrame(nextFrame.video, nextFrame.overlay, nextFrame.mode, nextFrame.token);
+        }
+      }
+    }
+
+    function runVideoLoop() {
+      if (activeMode !== "video" || videoPlayer.paused || videoPlayer.ended) {
+        videoLoopId = null;
+        return;
+      }
+      videoLoopId = requestAnimationFrame(runVideoLoop);
+      processFrame(videoPlayer, videoOverlay, "video", sourceGeneration);
+    }
+    videoPlayer.addEventListener("loadedmetadata", () => {
+      videoOverlay.width = videoPlayer.videoWidth;
+      videoOverlay.height = videoPlayer.videoHeight;
+      syncRoiControls();
+    });
+    videoPlayer.addEventListener("loadeddata", () => {
+      if (activeMode === "video" && videoPlayer.paused) processFrame(videoPlayer, videoOverlay, "video", sourceGeneration);
+    });
+    videoPlayer.addEventListener("play", () => {
+      clearError();
+      setLive(true);
+      status.textContent = "Video diputar; deteksi frame aktif.";
+      if (videoLoopId === null) videoLoopId = requestAnimationFrame(runVideoLoop);
+    });
+    videoPlayer.addEventListener("pause", () => {
+      if (!stoppingMediaSources && activeMode === "video" && !videoPlayer.ended && videoPlayer.readyState >= 2) {
+        if (videoLoopId !== null) cancelAnimationFrame(videoLoopId);
+        videoLoopId = null;
+        processFrame(videoPlayer, videoOverlay, "video", sourceGeneration);
+      }
+    });
+    videoPlayer.addEventListener("seeked", () => {
+      if (activeMode === "video") processFrame(videoPlayer, videoOverlay, "video", sourceGeneration);
+    });
+    videoPlayer.addEventListener("ended", () => {
+      if (videoLoopId !== null) cancelAnimationFrame(videoLoopId);
+      videoLoopId = null;
+      setLive(false);
+      status.textContent = "Video selesai.";
+    });
+    videoPlayer.addEventListener("error", () => {
+      if (activeMode === "video" && videoPlayer.currentSrc) showError("Format atau codec video tidak didukung browser.");
+    });
+    videoInput.addEventListener("change", event => {
+      const file = event.target.files[0];
+      if (!file) return;
+      stopMediaSources();
+      clearError();
+      videoObjectUrl = URL.createObjectURL(file);
+      videoPlayer.src = videoObjectUrl;
+      videoStage.classList.remove("hidden");
+      videoPlayer.load();
+      status.textContent = "Video siap. Tekan Play untuk memulai deteksi.";
+    });
+
+    function runWebcamLoop() {
+      if (!cameraStream || activeMode !== "webcam") {
+        webcamLoopId = null;
+        return;
+      }
+      webcamLoopId = requestAnimationFrame(runWebcamLoop);
+      processFrame(webcamVideo, webcamOverlay, "webcam", sourceGeneration);
+    }
+    startCameraButton.addEventListener("click", async () => {
+      clearError();
+      status.textContent = "Menghubungkan kamera...";
+      const token = sourceGeneration;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        if (activeMode !== "webcam" || token !== sourceGeneration) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        cameraStream = stream;
+        webcamVideo.srcObject = stream;
+        await webcamVideo.play();
+        webcamPlaceholder.classList.add("hidden");
+        webcamStage.classList.remove("hidden");
+        startCameraButton.classList.add("hidden");
+        stopCameraButton.classList.remove("hidden");
+        webcamOverlay.width = webcamVideo.videoWidth;
+        webcamOverlay.height = webcamVideo.videoHeight;
+        setLive(true);
+        status.textContent = "Kamera aktif; menghitung orang...";
+        webcamLoopId = requestAnimationFrame(runWebcamLoop);
+      } catch (error) {
+        if (activeMode === "webcam" && token === sourceGeneration) {
+          showError(`Kamera tidak dapat diakses: ${error.message}`);
+        }
+      }
+    });
+    stopCameraButton.addEventListener("click", () => {
+      stopMediaSources();
+      currentDetections = [];
+      currentPeople = 0;
+      document.getElementById("currentCount").textContent = "0";
+      updateDensity(false);
+      status.textContent = "Kamera dihentikan.";
+    });
+
+    function fileTimestamp(date = new Date()) {
+      const pad = value => String(value).padStart(2, "0");
+      return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+    }
+
+    function downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function getSnapshotSource() {
+      if (activeMode === "photo" && photoBaseImage) return { source: photoBaseImage, width: photoBaseImage.naturalWidth, height: photoBaseImage.naturalHeight };
+      const video = activeMode === "video" ? videoPlayer : activeMode === "webcam" ? webcamVideo : null;
+      if (video && video.readyState >= 2 && video.videoWidth) return { source: video, width: video.videoWidth, height: video.videoHeight };
+      throw new Error("Belum ada gambar atau frame aktif untuk diunduh.");
+    }
+
+    document.getElementById("snapshotButton").addEventListener("click", async () => {
+      try {
+        const frame = getSnapshotSource();
+        const output = document.createElement("canvas");
+        output.width = frame.width;
+        output.height = frame.height;
+        const context = output.getContext("2d");
+        context.drawImage(frame.source, 0, 0, frame.width, frame.height);
+        if (roiEnabled && roi) drawRoi(context, frame.width, frame.height, roi);
+        paintBoxes(context, frame.width, frame.height, currentDetections);
+        const stamp = new Date();
+        const fontSize = Math.max(13, Math.min(frame.width, frame.height) / 45);
+        context.font = `600 ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+        const text = `${clockText(stamp)}  |  Orang: ${currentPeople}`;
+        const pad = 10;
+        context.fillStyle = "rgba(2, 6, 12, .76)";
+        context.fillRect(12, 12, context.measureText(text).width + pad * 2, fontSize + pad * 2);
+        context.fillStyle = "#e2e8f0";
+        context.textBaseline = "top";
+        context.fillText(text, 12 + pad, 12 + pad);
+        const blob = await new Promise(resolve => output.toBlob(resolve, "image/jpeg", .94));
+        if (!blob) throw new Error("Snapshot tidak dapat dibuat.");
+        downloadBlob(blob, `smart-crowd-snapshot-${fileTimestamp(stamp)}.jpg`);
+      } catch (error) {
+        showError(error.message);
+      }
+    });
+
+    function csvCell(value) {
+      const text = String(value);
+      return `"${text.replaceAll('"', '""')}"`;
+    }
+    document.getElementById("csvButton").addEventListener("click", () => {
+      const columns = ["Waktu", "Mode", "Jumlah_Orang", "Batas_Maksimal", "Status", "ROI_Aktif", "Latency_ms"];
+      const rows = sessionReadings.map(item => [
+        `${item.time.getFullYear()}-${String(item.time.getMonth() + 1).padStart(2, "0")}-${String(item.time.getDate()).padStart(2, "0")} ${clockText(item.time)}`,
+        item.mode,
+        item.count,
+        item.limit,
+        item.status,
+        item.roi ? "Ya" : "Tidak",
+        item.latency
+      ]);
+      const csv = "\uFEFF" + [columns, ...rows].map(row => row.map(csvCell).join(",")).join("\r\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      downloadBlob(blob, `laporan-kepadatan-${fileTimestamp()}.csv`);
+    });
+
+    document.getElementById("soundToggle").addEventListener("click", event => {
+      soundEnabled = !soundEnabled;
+      event.currentTarget.textContent = soundEnabled ? "♫ Suara Aktif" : "♫ Mute";
+      event.currentTarget.setAttribute("aria-pressed", String(soundEnabled));
+      event.currentTarget.className = soundEnabled
+        ? "rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 text-xs font-semibold text-emerald-200 transition"
+        : "rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-400 transition";
+    });
+
+    async function enterFullscreen() {
+      try {
+        if (!document.fullscreenElement) await monitorShell.requestFullscreen();
+      } catch (error) {
+        showError(`Mode fullscreen tidak tersedia: ${error.message}`);
+      }
+    }
+    async function exitFullscreen() {
+      if (document.fullscreenElement) await document.exitFullscreen();
+    }
+    document.getElementById("fullscreenButton").addEventListener("click", enterFullscreen);
+    document.getElementById("exitFullscreen").addEventListener("click", exitFullscreen);
+    document.addEventListener("fullscreenchange", () => {
+      const fullscreen = document.fullscreenElement === monitorShell;
+      document.getElementById("monitorHud").classList.toggle("hidden", !fullscreen);
+      document.getElementById("fullscreenButton").textContent = fullscreen ? "Keluar Monitor ⛶" : "Mode Monitor ⛶";
+      window.setTimeout(() => {
+        densityChart.resize();
+        redrawCurrent();
+      }, 100);
+    });
+    window.addEventListener("resize", redrawCurrent);
+
+    setLive(false);
+    updateDensity(false);
+    syncRoiControls();
+  </script>
+</body>
+</html>
