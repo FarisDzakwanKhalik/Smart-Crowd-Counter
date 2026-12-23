@@ -17,7 +17,7 @@
     .media-frame { position: relative; display: grid; place-items: center; min-height: 260px; overflow: hidden; background: #03060a; }
     .media-frame video { display: block; max-width: 100%; max-height: 68vh; object-fit: contain; }
     .media-frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-    #photoCanvas { display: block; max-width: 100%; max-height: 68vh; width: auto; height: auto; touch-action: none; }
+    #photoCanvas { position: relative; inset: auto; display: block; max-width: 100%; max-height: 68vh; width: auto; height: auto; touch-action: none; }
     .media-frame canvas.roi-input, #photoCanvas.roi-input { pointer-events: auto; cursor: crosshair; }
     .monitor-shell:fullscreen { width: 100vw; height: 100vh; overflow: auto; padding: 1rem; background: #070b12; }
     .monitor-shell:fullscreen .media-frame { min-height: 48vh; max-height: 65vh; }
@@ -71,7 +71,7 @@
                 <span id="screenLiveDot" class="h-2 w-2 rounded-full bg-slate-500"></span>
                 <span id="screenLiveText" class="font-bold tracking-widest text-slate-400">STANDBY</span>
               </span>
-              <span id="modelBadge" class="rounded-md border border-cyan-400/20 bg-cyan-400/5 px-2.5 py-1.5 font-semibold text-cyan-300">YOLOv8s</span>
+              <span id="modelBadge" class="rounded-md border border-cyan-400/20 bg-cyan-400/5 px-2.5 py-1.5 font-semibold text-cyan-300">YOLOv8s (ONNX)</span>
               <span class="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-slate-300">LATENCY <strong id="latencyValue" class="text-emerald-300">-- ms</strong></span>
             </div>
             <div class="flex items-center gap-2 text-[11px] uppercase tracking-wider text-slate-500"><span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span><span id="activeModeLabel">Upload Foto</span></div>
@@ -167,7 +167,7 @@
         <section class="panel rounded-2xl p-4 sm:p-5" aria-labelledby="controlTitle">
           <div class="flex items-center justify-between">
             <h3 id="controlTitle" class="text-sm font-bold">Kontrol Deteksi</h3>
-            <span class="rounded-md bg-slate-800 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">YOLOv8s</span>
+            <span class="rounded-md bg-slate-800 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">YOLOv8s (ONNX)</span>
           </div>
           <div class="mt-4 flex items-center justify-between">
             <label for="confidenceSlider" class="text-xs text-slate-300">Confidence threshold</label>
@@ -268,7 +268,9 @@
     let activeMode = "photo";
     let selectedPhoto = null;
     let lastPhotoResult = null;
-    let photoBaseImage = null;
+    let currentImage = null;
+    let currentImageObjectUrl = null;
+    let photoLoading = false;
     let photoRequestId = 0;
     let cameraStream = null;
     let videoObjectUrl = null;
@@ -414,17 +416,26 @@
       ), 0);
     }
 
-    function drawRoi(context, width, height, normalizedRoi) {
+    function shadeOutsideRoi(context, width, height, normalizedRoi) {
       const x = normalizedRoi.x * width;
       const y = normalizedRoi.y * height;
       const w = normalizedRoi.width * width;
       const h = normalizedRoi.height * height;
       context.save();
-      context.fillStyle = "rgba(2, 6, 12, .38)";
-      context.fillRect(0, 0, width, y);
-      context.fillRect(0, y + h, width, Math.max(0, height - y - h));
-      context.fillRect(0, y, x, h);
-      context.fillRect(x + w, y, Math.max(0, width - x - w), h);
+      context.fillStyle = "rgba(0, 0, 0, 0.45)";
+      context.beginPath();
+      context.rect(0, 0, width, height);
+      context.rect(x, y, w, h);
+      context.fill("evenodd");
+      context.restore();
+    }
+
+    function drawRoiOutline(context, width, height, normalizedRoi) {
+      const x = normalizedRoi.x * width;
+      const y = normalizedRoi.y * height;
+      const w = normalizedRoi.width * width;
+      const h = normalizedRoi.height * height;
+      context.save();
       context.strokeStyle = "#22d3ee";
       context.lineWidth = Math.max(2, Math.min(width, height) / 350);
       context.setLineDash([10, 7]);
@@ -467,36 +478,31 @@
       });
     }
 
-    function drawScene(canvas, width, height, detections) {
-      if (!width || !height) return;
+    function renderDetectionFrame(canvas, sourceElement, width, height, detections) {
+      if (!sourceElement || !width || !height) return;
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
       const context = canvas.getContext("2d");
-      context.clearRect(0, 0, width, height);
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(sourceElement, 0, 0, canvas.width, canvas.height);
       const activeRoi = roiDraft || roi;
-      if (roiEnabled && activeRoi) drawRoi(context, width, height, activeRoi);
+      if (roiEnabled && activeRoi) shadeOutsideRoi(context, width, height, activeRoi);
       paintBoxes(context, width, height, detections);
       if (activeRoi) {
         context.save();
         context.globalAlpha = roiEnabled ? 1 : .65;
-        context.strokeStyle = "#22d3ee";
-        context.lineWidth = Math.max(2, Math.min(width, height) / 350);
-        context.setLineDash([10, 7]);
-        context.strokeRect(activeRoi.x * width, activeRoi.y * height, activeRoi.width * width, activeRoi.height * height);
+        drawRoiOutline(context, width, height, activeRoi);
         context.restore();
       }
     }
 
     function redrawCurrent() {
-      if (activeMode === "photo" && photoBaseImage && photoPreview.classList.contains("hidden") === false) {
-        photoCanvas.width = photoBaseImage.naturalWidth;
-        photoCanvas.height = photoBaseImage.naturalHeight;
-        photoCanvas.getContext("2d").drawImage(photoBaseImage, 0, 0);
-        drawScene(photoCanvas, photoCanvas.width, photoCanvas.height, currentDetections);
-      } else if (activeMode === "video" && videoOverlay.width && videoOverlay.height) {
-        drawScene(videoOverlay, videoOverlay.width, videoOverlay.height, currentDetections);
-      } else if (activeMode === "webcam" && webcamOverlay.width && webcamOverlay.height) {
-        drawScene(webcamOverlay, webcamOverlay.width, webcamOverlay.height, currentDetections);
+      if (activeMode === "photo" && currentImage?.naturalWidth && !photoPreview.classList.contains("hidden")) {
+        renderDetectionFrame(photoCanvas, currentImage, currentImage.naturalWidth, currentImage.naturalHeight, currentDetections);
+      } else if (activeMode === "video" && videoPlayer.readyState >= 2 && videoPlayer.videoWidth) {
+        renderDetectionFrame(videoOverlay, videoPlayer, videoPlayer.videoWidth, videoPlayer.videoHeight, currentDetections);
+      } else if (activeMode === "webcam" && webcamVideo.readyState >= 2 && webcamVideo.videoWidth) {
+        renderDetectionFrame(webcamOverlay, webcamVideo, webcamVideo.videoWidth, webcamVideo.videoHeight, currentDetections);
       }
     }
 
@@ -718,19 +724,35 @@
       handleRoiChange();
     });
 
-    async function renderPhotoResult(result, shouldRender = () => true) {
+    async function decodePhotoBlob(blob) {
+      const objectUrl = URL.createObjectURL(blob);
       const image = new Image();
-      await new Promise((resolve, reject) => {
-        image.onload = resolve;
-        image.onerror = () => reject(new Error("Pratinjau gambar dari server tidak valid."));
-        image.src = result.image_base64;
-      });
-      if (!shouldRender()) return false;
-      photoBaseImage = image;
-      photoCanvas.width = image.naturalWidth;
-      photoCanvas.height = image.naturalHeight;
-      photoPreview.classList.remove("hidden");
-      return true;
+      try {
+        if (typeof image.decode === "function") {
+          image.src = objectUrl;
+          await image.decode();
+        } else {
+          await new Promise((resolve, reject) => {
+            image.onload = resolve;
+            image.onerror = () => reject(new Error("Gambar tidak dapat dimuat."));
+            image.src = objectUrl;
+          });
+        }
+        if (image.naturalWidth <= 0 || image.naturalHeight <= 0) {
+          throw new Error("Gambar tidak memiliki dimensi yang valid.");
+        }
+        return { image, objectUrl };
+      } catch (error) {
+        URL.revokeObjectURL(objectUrl);
+        throw new Error("Gambar tidak dapat dimuat atau didekode.");
+      }
+    }
+
+    function setCurrentImage(image, objectUrl) {
+      const previousObjectUrl = currentImageObjectUrl;
+      currentImage = image;
+      currentImageObjectUrl = objectUrl;
+      if (previousObjectUrl) URL.revokeObjectURL(previousObjectUrl);
     }
 
     async function requestPrediction(file, filename, returnImage, signal) {
@@ -754,16 +776,15 @@
     }
 
     async function detectPhoto() {
-      if (!selectedPhoto || activeMode !== "photo") return;
+      if (!selectedPhoto || !currentImage || photoLoading || activeMode !== "photo") return;
       const requestId = ++photoRequestId;
       clearError();
       status.textContent = "Memproses gambar...";
       try {
         const result = await requestPrediction(selectedPhoto, selectedPhoto.name || "photo", true);
-        const rendered = await renderPhotoResult(result, () => requestId === photoRequestId && activeMode === "photo");
-        if (requestId === photoRequestId && rendered) {
+        if (requestId === photoRequestId && activeMode === "photo" && currentImage?.naturalWidth) {
           lastPhotoResult = result;
-          presentResult(result, photoCanvas.width, photoCanvas.height, "photo");
+          presentResult(result, currentImage.naturalWidth, currentImage.naturalHeight, "photo");
           setLive(false);
           status.textContent = "Deteksi foto selesai.";
         }
@@ -824,9 +845,14 @@
       lastCrowded = false;
       updateDensity(false);
       status.textContent = "";
-      if (mode === "photo" && lastPhotoResult && photoBaseImage) {
-        presentResult(lastPhotoResult, photoBaseImage.naturalWidth, photoBaseImage.naturalHeight, "photo", false);
-        status.textContent = "Hasil deteksi foto terakhir.";
+      if (mode === "photo" && currentImage?.naturalWidth) {
+        photoPreview.classList.remove("hidden");
+        if (lastPhotoResult) {
+          presentResult(lastPhotoResult, currentImage.naturalWidth, currentImage.naturalHeight, "photo", false);
+          status.textContent = "Hasil deteksi foto terakhir.";
+        } else {
+          renderDetectionFrame(photoCanvas, currentImage, currentImage.naturalWidth, currentImage.naturalHeight, []);
+        }
       }
       syncRoiControls();
     }
@@ -834,37 +860,72 @@
     Object.entries(tabs).forEach(([mode, tab]) => tab.addEventListener("click", () => switchMode(mode)));
 
     async function loadDemo(filename, label) {
+      const requestId = ++photoRequestId;
+      photoLoading = true;
+      selectedPhoto = null;
+      lastPhotoResult = null;
       clearError();
       status.textContent = `Memuat ${label}...`;
       try {
         const response = await fetch(`/samples/${filename}`);
-        if (!response.ok) throw new Error(`Sampel tidak dapat dimuat (${response.status}).`);
+        if (!response.ok) throw new Error(`Sampel ${filename} tidak dapat dimuat (HTTP ${response.status}).`);
         const blob = await response.blob();
         if (!blob.type.startsWith("image/") || !blob.size) throw new Error("File sampel tidak berisi gambar yang valid.");
+        const decoded = await decodePhotoBlob(blob);
+        if (requestId !== photoRequestId) {
+          URL.revokeObjectURL(decoded.objectUrl);
+          return;
+        }
+        if (activeMode !== "photo") {
+          URL.revokeObjectURL(decoded.objectUrl);
+          photoLoading = false;
+          return;
+        }
+        setCurrentImage(decoded.image, decoded.objectUrl);
         selectedPhoto = new File([blob], filename, { type: blob.type });
-        lastPhotoResult = null;
-        photoBaseImage = null;
-        photoRequestId++;
-        photoPreview.classList.add("hidden");
+        photoLoading = false;
+        photoPreview.classList.remove("hidden");
+        renderDetectionFrame(photoCanvas, currentImage, currentImage.naturalWidth, currentImage.naturalHeight, []);
         await detectPhoto();
       } catch (error) {
-        showError(error.message);
+        if (requestId === photoRequestId) {
+          photoLoading = false;
+          showError(error.message);
+        }
       }
     }
     document.getElementById("demoOne").addEventListener("click", () => loadDemo("demo_crowd_1.jpg", "Demo 1"));
     document.getElementById("demoTwo").addEventListener("click", () => loadDemo("demo_crowd_2.jpg", "Demo 2"));
 
-    function selectPhoto(file) {
+    async function selectPhoto(file) {
       if (!file) return;
-      selectedPhoto = file;
+      const requestId = ++photoRequestId;
+      photoLoading = true;
+      selectedPhoto = null;
       lastPhotoResult = null;
-      photoBaseImage = null;
-      photoRequestId++;
-      photoPreview.classList.add("hidden");
       currentDetections = [];
       currentPeople = 0;
       document.getElementById("currentCount").textContent = "0";
-      detectPhoto();
+      clearError();
+      status.textContent = "Memuat gambar...";
+      try {
+        const decoded = await decodePhotoBlob(file);
+        if (requestId !== photoRequestId) {
+          URL.revokeObjectURL(decoded.objectUrl);
+          return;
+        }
+        setCurrentImage(decoded.image, decoded.objectUrl);
+        selectedPhoto = file;
+        photoLoading = false;
+        photoPreview.classList.remove("hidden");
+        renderDetectionFrame(photoCanvas, currentImage, currentImage.naturalWidth, currentImage.naturalHeight, []);
+        await detectPhoto();
+      } catch (error) {
+        if (requestId === photoRequestId) {
+          photoLoading = false;
+          showError(error.message);
+        }
+      }
     }
     imageInput.addEventListener("change", event => selectPhoto(event.target.files[0]));
     const photoDropZone = imageInput.closest("label");
@@ -930,7 +991,6 @@
         if (token === sourceGeneration && activeMode === mode) {
           clearError();
           presentResult(result, frame.width, frame.height, mode);
-          drawScene(overlay, frame.width, frame.height, result.detections);
           setLive(true);
           status.textContent = mode === "video" ? "Deteksi frame video aktif." : "Deteksi webcam aktif.";
         }
@@ -1060,7 +1120,7 @@
     }
 
     function getSnapshotSource() {
-      if (activeMode === "photo" && photoBaseImage) return { source: photoBaseImage, width: photoBaseImage.naturalWidth, height: photoBaseImage.naturalHeight };
+      if (activeMode === "photo" && currentImage) return { source: currentImage, width: currentImage.naturalWidth, height: currentImage.naturalHeight };
       const video = activeMode === "video" ? videoPlayer : activeMode === "webcam" ? webcamVideo : null;
       if (video && video.readyState >= 2 && video.videoWidth) return { source: video, width: video.videoWidth, height: video.videoHeight };
       throw new Error("Belum ada gambar atau frame aktif untuk diunduh.");
@@ -1073,9 +1133,7 @@
         output.width = frame.width;
         output.height = frame.height;
         const context = output.getContext("2d");
-        context.drawImage(frame.source, 0, 0, frame.width, frame.height);
-        if (roiEnabled && roi) drawRoi(context, frame.width, frame.height, roi);
-        paintBoxes(context, frame.width, frame.height, currentDetections);
+        renderDetectionFrame(output, frame.source, frame.width, frame.height, currentDetections);
         const stamp = new Date();
         const fontSize = Math.max(13, Math.min(frame.width, frame.height) / 45);
         context.font = `600 ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
